@@ -1,0 +1,145 @@
+version: '3.8'
+
+services:
+  # 1. DATABASE LAYER - MySQL Cluster
+  onyx-db:
+    image: mysql:8.0
+    container_name: onyx-db
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpassword
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./init-multiple-databases.sql:/docker-entrypoint-initdb.d/init-multiple-databases.sql:ro
+    networks:
+      - onyx-network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-prootpassword"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 2. INFRASTRUCTURE LAYER - Eureka Service Discovery
+  eureka-server:
+    build:
+      context: ./microservices/eureka-server
+      dockerfile: Dockerfile
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    networks:
+      - onyx-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8761/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # 3. API GATEWAY - Spring Cloud Gateway
+  api-gateway:
+    build:
+      context: ./microservices/api-gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+    depends_on:
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - onyx-network
+
+  # 4. USER AUTHENTICATION & SECURITY SERVICE
+  auth-service:
+    build:
+      context: ./microservices/auth-service
+      dockerfile: Dockerfile
+    container_name: auth-service
+    ports:
+      - "8081:8081"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:mysql://onyx-db:3306/onyx_user_db?useSSL=false&allowPublicKeyRetrieval=true
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=rootpassword
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+      - JWT_SECRET=5367566B59703373367639792F423F4528482B4D6251655468576D5A71347437
+      - JWT_EXPIRATION=86400000 # 24 Hours
+    depends_on:
+      onyx-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - onyx-network
+
+  # 5. PRODUCT CATALOG SERVICE
+  product-service:
+    build:
+      context: ./microservices/product-service
+      dockerfile: Dockerfile
+    container_name: product-service
+    ports:
+      - "8082:8082"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:mysql://onyx-db:3306/onyx_catalog_db?useSSL=false&allowPublicKeyRetrieval=true
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=rootpassword
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+    depends_on:
+      onyx-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - onyx-network
+
+  # 6. ORDER, CHECKOUT & LOGISTICS SERVICE
+  order-service:
+    build:
+      context: ./microservices/order-service
+      dockerfile: Dockerfile
+    container_name: order-service
+    ports:
+      - "8083:8083"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - SPRING_DATASOURCE_URL=jdbc:mysql://onyx-db:3306/onyx_order_db?useSSL=false&allowPublicKeyRetrieval=true
+      - SPRING_DATASOURCE_USERNAME=root
+      - SPRING_DATASOURCE_PASSWORD=rootpassword
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+      - CH_GATEWAY_URL=http://api-gateway:8080
+    depends_on:
+      onyx-db:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    networks:
+      - onyx-network
+
+  # 7. CLIENT LAYER - Enterprise React Frontend Client
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.prod
+    container_name: onyx-frontend
+    ports:
+      - "3000:80"
+    environment:
+      - VITE_API_GATEWAY_URL=http://api-gateway:8080
+    depends_on:
+      - api-gateway
+    networks:
+      - onyx-network
+
+volumes:
+  mysql_data:
+
+networks:
+  onyx-network:
+    driver: bridge

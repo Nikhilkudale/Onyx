@@ -1,0 +1,6 @@
+{
+  "name": "Onyx - Luxury Boutique Marketplace",
+  "description": "The premium Onyx e-commerce marketplace featuring cinematic obsidian design, premium glassmorphism, dynamic animations, and an interactive Developer Sandbox.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
